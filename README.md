@@ -1,3 +1,5 @@
+<img src="docs/icon.svg" width="96" alt="Overhead icon" align="right">
+
 # Overhead
 
 Point your phone at the sky and see which aircraft are up there. Overhead puts
