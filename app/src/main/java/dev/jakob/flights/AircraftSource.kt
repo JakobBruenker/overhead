@@ -67,6 +67,48 @@ object AircraftSource {
         throw last ?: IllegalStateException("no data source")
     }
 
+    /** Tries each provider in turn and returns the first answer (possibly empty). */
+    private fun query(paths: (String) -> List<String>): List<Aircraft> {
+        val bases = listOf("https://api.adsb.lol/v2", "https://opendata.adsb.fi/api/v2")
+        var last: Exception? = null
+        for (base in bases) {
+            try {
+                for (path in paths(base)) {
+                    val found = parse(get(path))
+                    if (found.isNotEmpty()) return found
+                }
+                return emptyList()
+            } catch (e: Exception) {
+                last = e
+            }
+        }
+        throw last ?: IllegalStateException("no data source")
+    }
+
+    /** Current position of one aircraft by its ICAO hex code, anywhere in the world. */
+    fun byHex(hex: String): Aircraft? = query { listOf("$it/hex/$hex") }.firstOrNull()
+
+    /**
+     * Looks up a flight by what a person would type: an ICAO callsign (DLH726),
+     * an airline flight number (LH726, which is turned into DLH726) or a
+     * registration (D-AIXX).
+     */
+    fun find(input: String): Aircraft? {
+        val q = input.uppercase(Locale.ROOT).replace(" ", "")
+        if (q.isEmpty()) return null
+        val callsigns = LinkedHashSet<String>()
+        callsigns += q
+        Regex("^([A-Z0-9]{2})0*(\\d{1,4}[A-Z]{0,2})$").find(q)?.let { m ->
+            Airlines.iataToIcao[m.groupValues[1]]?.let { callsigns += it + m.groupValues[2] }
+        }
+        Regex("^([A-Z]{3})0*(\\d{1,4}[A-Z]{0,2})$").find(q)?.let { m -> callsigns += m.groupValues[1] + m.groupValues[2] }
+        val found = query { base ->
+            val regPath = if (base.contains("adsb.fi")) "registration" else "reg"
+            callsigns.map { cs -> "$base/callsign/$cs" } + "$base/$regPath/$q"
+        }
+        return found.firstOrNull()
+    }
+
     private fun get(url: String): String {
         val c = URL(url).openConnection() as HttpURLConnection
         c.connectTimeout = 8000

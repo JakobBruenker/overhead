@@ -26,6 +26,10 @@ outside the picture get an arrow at the screen edge.
 
 * Tap a label for details (registration, vertical rate, track, line-of-sight
   distance, where to look). Tap again to close.
+* **Find** follows one flight anywhere in the world. Type a flight number
+  (LH820), an ICAO callsign (DLH820) or a registration (D-AIZB). It stays on
+  screen with a pulsing ring, or an arrow at the edge, plus distance and compass
+  direction in the status line. Tap Find again to stop following.
 * **Range** button cycles 25 / 50 / 100 / 200 km.
 * **Align**: phone compasses are often a few degrees off. Tap Align, then drag
   the picture until a label sits on its plane. Tap Done; the offset is saved.

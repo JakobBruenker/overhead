@@ -39,7 +39,9 @@ class OverlayView(context: Context) : View(context) {
     /** Called with the new offsets while the user drags in align mode. */
     var onAlign: ((Double, Double) -> Unit)? = null
 
-    private var selectedHex: String? = null
+    var selectedHex: String? = null
+    /** The aircraft the user searched for: always shown, wherever it is. */
+    var trackedHex: String? = null
 
     // ---- drawing tools ------------------------------------------------------
 
@@ -72,6 +74,9 @@ class OverlayView(context: Context) : View(context) {
     private val edgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val edgeText = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textSize = 10.5f * dp; typeface = mono; setShadowLayer(3 * dp, 0f, 0f, Color.BLACK)
+    }
+    private val trackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE; style = Paint.Style.STROKE; strokeWidth = 2 * dp
     }
     private val panelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(225, 8, 14, 22) }
     private val reticlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -191,7 +196,7 @@ class OverlayView(context: Context) : View(context) {
         val items = aircraft.mapNotNull { a ->
             val (la, lo, al) = a.extrapolated(now)
             val enu = Geo.enu(obs.first, obs.second, obs.third, la, lo, al)
-            if (enu.elevationDeg < -3) return@mapNotNull null
+            if (enu.elevationDeg < -3 && a.hex != trackedHex) return@mapNotNull null
             val p = project(enu.e, enu.n, enu.u) ?: return@mapNotNull null
             Item(a, enu, p, al)
         }.sortedBy { it.enu.slantDistance }
@@ -207,7 +212,8 @@ class OverlayView(context: Context) : View(context) {
             drawn += it to rect
         }
         for ((it, rect) in drawn.asReversed()) drawCard(c, it, rect)
-        drawOffscreen(c, offscreen.take(10), placed)
+        val (mine, others) = offscreen.partition { it.a.hex == trackedHex }
+        drawOffscreen(c, mine + others.take(10), placed)
 
         val sel = items.firstOrNull { it.a.hex == selectedHex }
         if (selectedHex != null && sel == null) selectedHex = null
@@ -245,6 +251,11 @@ class OverlayView(context: Context) : View(context) {
         markerPaint.color = col
         val rad = (if (selected) 11 else 8) * dp
         c.drawCircle(it.p.x, it.p.y, rad, markerPaint)
+        if (it.a.hex == trackedHex) {
+            val pulse = ((System.currentTimeMillis() % 1200) / 1200f)
+            trackPaint.alpha = (255 * (1 - pulse)).toInt()
+            c.drawCircle(it.p.x, it.p.y, rad + (6 + 14 * pulse) * dp, trackPaint)
+        }
         // A short tick showing which way the aircraft is heading across the sky.
         drawHeadingTick(c, it, col)
         leaderPaint.color = Color.argb(170, Color.red(col), Color.green(col), Color.blue(col))
@@ -293,9 +304,11 @@ class OverlayView(context: Context) : View(context) {
             val t = minOf(tx, ty)
             val x = cx + dx * t; val y = cy + dy * t
             val col = altColor(it.alt)
-            edgePaint.color = Color.argb(200, Color.red(col), Color.green(col), Color.blue(col))
+            val tracked = it.a.hex == trackedHex
+            edgePaint.color = if (tracked) Color.WHITE
+                else Color.argb(200, Color.red(col), Color.green(col), Color.blue(col))
             val ang = atan2(dy, dx)
-            val s = 8 * dp
+            val s = (if (tracked) 14 else 8) * dp
             arrow.reset()
             arrow.moveTo(x + cos(ang) * s, y + sin(ang) * s)
             arrow.lineTo(x + cos(ang + 2.5f) * s, y + sin(ang + 2.5f) * s)
@@ -304,7 +317,7 @@ class OverlayView(context: Context) : View(context) {
             c.drawPath(arrow, edgePaint)
 
             val km = (it.enu.groundDistance / 1000).roundToInt()
-            val text = "${it.a.label} $km km"
+            val text = if (tracked) "▶ ${it.a.label} $km km" else "${it.a.label} $km km"
             val tw = edgeText.measureText(text)
             val th = 14 * dp
             // Label sits inward from the arrow; slide it along the edge until it is free.
@@ -323,7 +336,7 @@ class OverlayView(context: Context) : View(context) {
             }
             if (tries == 6) continue
             taken += r
-            edgeText.color = col
+            edgeText.color = if (tracked) Color.WHITE else col
             edgeText.textAlign = Paint.Align.LEFT
             c.drawText(text, lx, ly, edgeText)
         }

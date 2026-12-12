@@ -35,6 +35,7 @@ class MainActivity : Activity(), SensorEventListener, LocationListener {
     private lateinit var status: TextView
     private lateinit var rangeBtn: TextView
     private lateinit var alignBtn: TextView
+    private lateinit var findBtn: TextView
     private lateinit var resetBtn: TextView
     private var camera: CameraPreview? = null
 
@@ -54,6 +55,9 @@ class MainActivity : Activity(), SensorEventListener, LocationListener {
     private var compassAccuracy = SensorManager.SENSOR_STATUS_ACCURACY_HIGH
     private var resumed = false
     private var permissionDenied = false
+    private var trackedHex: String? = null
+    private var trackedName: String? = null
+    private var trackedLost = false
 
     private val smoothed = FloatArray(9)
     private var haveRotation = false
@@ -82,6 +86,7 @@ class MainActivity : Activity(), SensorEventListener, LocationListener {
             setPadding((14 * dp).toInt(), (36 * dp).toInt(), (14 * dp).toInt(), 0)
         }
         rangeBtn = pill("").apply { setOnClickListener { cycleRange() } }
+        findBtn = pill("Find").apply { setOnClickListener { showFind() } }
         alignBtn = pill("Align").apply { setOnClickListener { toggleAlign() } }
         resetBtn = pill("Reset").apply {
             visibility = View.GONE
@@ -93,7 +98,7 @@ class MainActivity : Activity(), SensorEventListener, LocationListener {
         val bar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            addView(rangeBtn); addView(alignBtn); addView(resetBtn)
+            addView(findBtn); addView(rangeBtn); addView(alignBtn); addView(resetBtn)
             setPadding(0, 0, 0, (28 * dp).toInt())
         }
         val root = FrameLayout(this).apply {
@@ -193,11 +198,20 @@ class MainActivity : Activity(), SensorEventListener, LocationListener {
             val loc = location
             if (loc != null) {
                 val lat = loc.latitude; val lon = loc.longitude; val r = rangeKm
+                val hex = trackedHex
                 io.execute {
                     try {
                         val res = AircraftSource.fetch(lat, lon, r)
+                        // The followed flight may be far outside the range: fetch it on its own.
+                        var list = res.aircraft
+                        var lost = false
+                        if (hex != null && list.none { it.hex == hex }) {
+                            val t = try { AircraftSource.byHex(hex) } catch (_: Exception) { null }
+                            if (t != null) list = list + t else lost = true
+                        }
                         main.post {
-                            sky.aircraft = res.aircraft
+                            if (hex == trackedHex) trackedLost = lost
+                            sky.aircraft = list
                             provider = res.provider
                             fetchError = null
                             lastFetchMs = System.currentTimeMillis()
@@ -224,7 +238,7 @@ class MainActivity : Activity(), SensorEventListener, LocationListener {
         if (loc == null) {
             sb.append("Waiting for a location fix…")
         } else {
-            val n = sky.aircraft.size
+            val n = sky.aircraft.count { it.hex != trackedHex }
             sb.append("$n aircraft within $rangeKm km")
             if (lastFetchMs > 0) {
                 val ago = ((System.currentTimeMillis() - lastFetchMs) / 1000).toInt()
@@ -233,6 +247,17 @@ class MainActivity : Activity(), SensorEventListener, LocationListener {
             provider?.let { sb.append("\nlive data: ").append(it) }
             sb.append(String.format(Locale.ROOT, " · GPS ±%d m", loc.accuracy.roundToInt()))
             fetchError?.let { sb.append("\nno data: ").append(it) }
+            trackedName?.let { name ->
+                val t = sky.aircraft.firstOrNull { it.hex == trackedHex }
+                sb.append("\n▶ following ").append(name)
+                if (t != null) {
+                    val (la, lo, al) = t.extrapolated(System.currentTimeMillis())
+                    val enu = Geo.enu(loc.latitude, loc.longitude, if (loc.hasAltitude()) loc.altitude else 0.0, la, lo, al)
+                    sb.append(String.format(Locale.ROOT, ": %d km away, look %s",
+                        (enu.groundDistance / 1000).roundToInt(), compassPoint(enu.azimuthDeg)))
+                    if (enu.elevationDeg < 0) sb.append(" (below your horizon)")
+                } else if (trackedLost) sb.append(": no signal right now")
+            }
         }
         if (compassAccuracy <= SensorManager.SENSOR_STATUS_ACCURACY_LOW) {
             sb.append("\nCompass is unsure: wave the phone in a figure 8")
@@ -293,6 +318,76 @@ class MainActivity : Activity(), SensorEventListener, LocationListener {
     }
 
     private fun updateRangeLabel() { rangeBtn.text = "$rangeKm km" }
+
+    private fun compassPoint(az: Double): String {
+        val names = arrayOf("N", "NNE", "NE", "ENE", "E", "ESE", "SE", "SSE",
+            "S", "SSW", "SW", "WSW", "W", "WNW", "NW", "NNW")
+        return names[((az / 22.5) + 0.5).toInt() % 16]
+    }
+
+    private fun showFind() {
+        val dp = resources.displayMetrics.density
+        val input = android.widget.EditText(this).apply {
+            hint = "LH726, DLH726 or D-AIXX"
+            isSingleLine = true
+            inputType = android.text.InputType.TYPE_CLASS_TEXT or
+                android.text.InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS or
+                android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            setText(trackedName ?: "")
+            selectAll()
+        }
+        val box = FrameLayout(this).apply {
+            setPadding((20 * dp).toInt(), (8 * dp).toInt(), (20 * dp).toInt(), 0)
+            addView(input)
+        }
+        val b = android.app.AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+            .setTitle("Follow a flight")
+            .setMessage("Flight number, callsign or registration. It stays on screen however far away it is.")
+            .setView(box)
+            .setPositiveButton("Find") { _, _ -> find(input.text.toString()) }
+            .setNegativeButton("Cancel", null)
+        if (trackedHex != null) b.setNeutralButton("Stop following") { _, _ -> stopFollowing() }
+        val d = b.create()
+        d.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
+        input.setOnEditorActionListener { _, _, _ -> d.dismiss(); find(input.text.toString()); true }
+        d.show()
+    }
+
+    private fun find(text: String) {
+        val q = text.trim()
+        if (q.isEmpty()) return
+        android.widget.Toast.makeText(this, "Looking for $q…", android.widget.Toast.LENGTH_SHORT).show()
+        io.execute {
+            val result = try { Result.success(AircraftSource.find(q)) } catch (e: Exception) { Result.failure(e) }
+            main.post {
+                val a = result.getOrNull()
+                when {
+                    result.isFailure -> toast("Search failed: ${result.exceptionOrNull()?.message}")
+                    a == null -> toast("$q isn't in the air right now, or isn't broadcasting its position.")
+                    else -> {
+                        trackedHex = a.hex
+                        trackedName = a.callsign ?: a.registration ?: q.uppercase(Locale.ROOT)
+                        trackedLost = false
+                        sky.trackedHex = a.hex
+                        sky.selectedHex = a.hex
+                        if (sky.aircraft.none { it.hex == a.hex }) sky.aircraft = sky.aircraft + a
+                        findBtn.text = trackedName
+                        updateStatus()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun stopFollowing() {
+        trackedHex = null; trackedName = null; trackedLost = false
+        sky.trackedHex = null; sky.selectedHex = null
+        findBtn.text = "Find"
+        main.removeCallbacks(poll); main.post(poll)
+    }
+
+    private fun toast(msg: String) =
+        android.widget.Toast.makeText(this, msg, android.widget.Toast.LENGTH_LONG).show()
 
     private fun toggleAlign() {
         sky.aligning = !sky.aligning
