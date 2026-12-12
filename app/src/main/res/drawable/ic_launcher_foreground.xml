@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A sighting reticle with a small aircraft crossing its upper right. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:strokeColor="#5FD4C4" android:strokeWidth="2.5"
+        android:fillColor="#00000000"
+        android:pathData="M54,30 A24,24 0 1,1 53.99,30 Z" />
+    <path android:strokeColor="#5FD4C4" android:strokeWidth="2.5"
+        android:pathData="M54,22 L54,32 M54,76 L54,86 M22,54 L32,54 M76,54 L86,54" />
+    <path android:fillColor="#FFB547"
+        android:pathData="M66,38 L70,42 L63,49 L67,58 L64,61 L58,53 L52,59 L52,63 L49,64 L48,59 L43,58 L44,55 L48,55 L54,49 L46,43 L49,40 L58,44 Z" />
+</vector>
