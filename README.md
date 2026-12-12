@@ -4,6 +4,8 @@ Point your phone at the sky and see which aircraft are up there. Overhead puts
 live labels over the camera picture: callsign, type, altitude, distance and
 speed, all in metric.
 
+![Overhead following a flight](docs/follow.png)
+
 ## How it works
 
 * **Position**: GPS gives the phone's latitude, longitude and height.
