@@ -112,6 +112,8 @@ class MainActivity : Activity(), SensorEventListener, LocationListener {
         val dp = resources.displayMetrics.density
         return TextView(this).apply {
             this.text = text
+            defaultFocusHighlightEnabled = false
+            isFocusable = false
             setTextColor(Color.WHITE)
             textSize = 14f
             typeface = android.graphics.Typeface.create("monospace", android.graphics.Typeface.BOLD)

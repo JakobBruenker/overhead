@@ -207,7 +207,7 @@ class OverlayView(context: Context) : View(context) {
             drawn += it to rect
         }
         for ((it, rect) in drawn.asReversed()) drawCard(c, it, rect)
-        drawOffscreen(c, offscreen.take(10))
+        drawOffscreen(c, offscreen.take(10), placed)
 
         val sel = items.firstOrNull { it.a.hex == selectedHex }
         if (selectedHex != null && sel == null) selectedHex = null
@@ -230,7 +230,8 @@ class OverlayView(context: Context) : View(context) {
         val (t, s) = lines(it)
         val w = maxOf(titlePaint.measureText(t), subPaint.measureText(s)) + 16 * dp
         val h = 40 * dp
-        val r = RectF(it.p.x - w / 2, it.p.y - 34 * dp - h, it.p.x + w / 2, it.p.y - 34 * dp)
+        val left = (it.p.x - w / 2).coerceIn(6 * dp, (width - w - 6 * dp).coerceAtLeast(6 * dp))
+        val r = RectF(left, it.p.y - 34 * dp - h, left + w, it.p.y - 34 * dp)
         var tries = 0
         while (tries < 8 && placed.any { o -> RectF.intersects(o, r) }) {
             r.offset(0f, -(h + 4 * dp)); tries++
@@ -278,14 +279,17 @@ class OverlayView(context: Context) : View(context) {
 
     private val arrow = Path()
 
-    private fun drawOffscreen(c: Canvas, list: List<Item>) {
+    private fun drawOffscreen(c: Canvas, list: List<Item>, cards: List<RectF>) {
         val cx = width / 2f; val cy = height / 2f
         val inset = 22 * dp
+        val top = 110 * dp      // keep clear of the status text
+        val bottom = 100 * dp   // and of the buttons
+        val taken = ArrayList<RectF>(cards)
         for (it in list) {
             val dx = it.p.dirX; val dy = it.p.dirY
-            // Walk from the centre along the direction until we hit the inset border.
+            // Walk from the centre along the direction until we hit the border.
             val tx = if (abs(dx) > 1e-4) (cx - inset) / abs(dx) else Float.MAX_VALUE
-            val ty = if (abs(dy) > 1e-4) (cy - inset - 40 * dp) / abs(dy) else Float.MAX_VALUE
+            val ty = if (dy < -1e-4) (cy - top) / -dy else if (dy > 1e-4) (cy - bottom) / dy else Float.MAX_VALUE
             val t = minOf(tx, ty)
             val x = cx + dx * t; val y = cy + dy * t
             val col = altColor(it.alt)
@@ -298,15 +302,30 @@ class OverlayView(context: Context) : View(context) {
             arrow.lineTo(x + cos(ang - 2.5f) * s, y + sin(ang - 2.5f) * s)
             arrow.close()
             c.drawPath(arrow, edgePaint)
-            edgeText.color = col
-            edgeText.textAlign = when {
-                x < cx - 40 * dp -> Paint.Align.LEFT
-                x > cx + 40 * dp -> Paint.Align.RIGHT
-                else -> Paint.Align.CENTER
-            }
-            val ty2 = if (y > cy) y - 12 * dp else y + 20 * dp
+
             val km = (it.enu.groundDistance / 1000).roundToInt()
-            c.drawText("${it.a.label} $km km", x, ty2, edgeText)
+            val text = "${it.a.label} $km km"
+            val tw = edgeText.measureText(text)
+            val th = 14 * dp
+            // Label sits inward from the arrow; slide it along the edge until it is free.
+            var lx = when {
+                x < cx - 40 * dp -> x + 12 * dp
+                x > cx + 40 * dp -> x - 12 * dp - tw
+                else -> x - tw / 2
+            }
+            lx = lx.coerceIn(4 * dp, width - tw - 4 * dp)
+            var ly = if (y > cy) y - 14 * dp else y + 20 * dp
+            val r = RectF(lx, ly - th + 3 * dp, lx + tw, ly + 3 * dp)
+            var tries = 0
+            val step = if (y > cy) -th else th
+            while (tries < 6 && taken.any { o -> RectF.intersects(o, r) }) {
+                r.offset(0f, step); ly += step; tries++
+            }
+            if (tries == 6) continue
+            taken += r
+            edgeText.color = col
+            edgeText.textAlign = Paint.Align.LEFT
+            c.drawText(text, lx, ly, edgeText)
         }
     }
 
